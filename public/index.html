@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC Audio Call - Rooms</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Initial Screen - Room Creation/Join -->
+        <div id="joinScreen" class="screen active">
+            <div class="card">
+                <h1>🎤 Audio Call Rooms</h1>
+                <p class="subtitle">Create or join a room for audio calls (up to 10 participants)</p>
+                
+                <div class="input-group">
+                    <input type="text" id="userNameInput" placeholder="Enter your name" required>
+                </div>
+                
+                <div class="input-group">
+                    <input type="text" id="roomNameInput" placeholder="Enter room name" required>
+                </div>
+                
+                <button id="joinRoomBtn" class="btn btn-primary">Join Room</button>
+                <button id="createRoomBtn" class="btn btn-secondary">Create New Room</button>
+            </div>
+        </div>
+
+        <!-- Room Screen - Active Call -->
+        <div id="roomScreen" class="screen">
+            <div class="room-header">
+                <div class="room-info">
+                    <h2 id="roomNameDisplay"></h2>
+                    <p id="participantCount">Participants: 0/10</p>
+                </div>
+                <div class="room-actions">
+                    <button id="copyLinkBtn" class="btn btn-small">📋 Copy Link</button>
+                    <button id="leaveRoomBtn" class="btn btn-small btn-danger">Leave Room</button>
+                </div>
+            </div>
+
+            <div class="audio-controls">
+                <button id="muteBtn" class="btn btn-control">🔇 Mute</button>
+                <button id="unmuteBtn" class="btn btn-control" style="display: none;">🔊 Unmute</button>
+                <button id="testAudioBtn" class="btn btn-control">🔊 Test Audio</button>
+            </div>
+
+            <div id="participantsContainer" class="participants-container">
+                <div class="participants-list">
+                    <p class="empty-message">Waiting for participants to join...</p>
+                </div>
+            </div>
+
+            <div id="errorMessage" class="error-message"></div>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="client.js"></script>
+</body>
+</html>
+
