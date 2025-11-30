@@ -6,6 +6,7 @@ let currentRoom = null;
 let userName = null;
 let localStream = null;
 let peers = new Map();
+let peerNames = new Map(); // Store peer names by peerId
 let isMuted = false;
 let audioElements = new Map(); // Store audio elements for remote streams
 let mySocketId = null; // Store our socket ID
@@ -24,7 +25,6 @@ const leaveRoomBtn = document.getElementById("leaveRoomBtn");
 const copyLinkBtn = document.getElementById("copyLinkBtn");
 const muteBtn = document.getElementById("muteBtn");
 const unmuteBtn = document.getElementById("unmuteBtn");
-const testAudioBtn = document.getElementById("testAudioBtn");
 const errorMessage = document.getElementById("errorMessage");
 
 // WebRTC Configuration for low latency
@@ -55,10 +55,8 @@ async function initAudio() {
       },
       video: false,
     });
-    console.log("Audio initialized");
     return true;
   } catch (error) {
-    console.error("Error accessing microphone:", error);
     showError("Failed to access microphone. Please check permissions.");
     return false;
   }
@@ -126,23 +124,14 @@ function createPeerConnection(peerId) {
 
   // Handle remote stream
   pc.ontrack = (event) => {
-    console.log("Received remote stream from", peerId, event);
     const remoteStream = event.streams[0];
 
     // Verify we have audio tracks
     if (!remoteStream || remoteStream.getAudioTracks().length === 0) {
-      console.error("Remote stream has no audio tracks for", peerId);
       return;
     }
 
     const audioTrack = remoteStream.getAudioTracks()[0];
-    console.log("Remote audio track info:", {
-      peerId,
-      label: audioTrack.label,
-      enabled: audioTrack.enabled,
-      readyState: audioTrack.readyState,
-      muted: audioTrack.muted,
-    });
 
     // Create audio element for remote stream
     const audioElement = document.createElement("audio");
@@ -160,57 +149,19 @@ function createPeerConnection(peerId) {
     const attemptPlay = () => {
       const playPromise = audioElement.play();
       if (playPromise !== undefined) {
-        playPromise
-          .then(() => {
-            console.log("✅ Audio playing successfully for", peerId);
-            console.log("Audio element state:", {
-              paused: audioElement.paused,
-              readyState: audioElement.readyState,
-              volume: audioElement.volume,
-              muted: audioElement.muted,
-            });
-          })
-          .catch((err) => {
-            console.warn("⚠️ Play failed for", peerId, ":", err.message);
-            console.log("Audio element state:", {
-              paused: audioElement.paused,
-              readyState: audioElement.readyState,
-              srcObject: audioElement.srcObject !== null,
-            });
-          });
+        playPromise.catch(() => {
+          // Silently handle autoplay errors
+        });
       }
     };
 
     // Handle audio element events
     audioElement.onloadedmetadata = () => {
-      console.log("Remote audio metadata loaded for", peerId);
       attemptPlay();
     };
 
     audioElement.oncanplay = () => {
-      console.log("Audio can play for", peerId);
       attemptPlay();
-    };
-
-    audioElement.onplay = () => {
-      console.log("✅ Audio started playing for", peerId);
-    };
-
-    audioElement.onerror = (err) => {
-      console.error("❌ Audio element error for", peerId, ":", err);
-    };
-
-    // Monitor track state changes
-    audioTrack.onended = () => {
-      console.log("Audio track ended for", peerId);
-    };
-
-    audioTrack.onmute = () => {
-      console.warn("⚠️ Audio track muted for", peerId);
-    };
-
-    audioTrack.onunmute = () => {
-      console.log("Audio track unmuted for", peerId);
     };
 
     // Try to play immediately
@@ -219,7 +170,6 @@ function createPeerConnection(peerId) {
     // Also try after a short delay
     setTimeout(() => {
       if (audioElement.paused) {
-        console.log("Retrying play for", peerId, "after delay");
         attemptPlay();
       }
     }, 500);
@@ -250,7 +200,6 @@ function createPeerConnection(peerId) {
   // Handle connection state changes
   pc.onconnectionstatechange = () => {
     const state = pc.connectionState;
-    console.log(`Connection state with ${peerId}:`, state);
 
     // Only remove on 'failed' state. 'disconnected' can recover during ICE negotiation
     if (state === "failed") {
@@ -260,13 +209,6 @@ function createPeerConnection(peerId) {
     } else if (state === "connected") {
       console.log(`Successfully connected to ${peerId}`);
       updateParticipantsList();
-    }
-
-    // Log other state changes for debugging
-    if (state === "connecting" || state === "disconnected") {
-      console.log(
-        `Connection ${state} with ${peerId} (this is normal during negotiation)`
-      );
     }
   };
 
@@ -284,10 +226,6 @@ async function processIceQueue(peerId) {
   if (!pc || pc.remoteDescription === null) {
     return;
   }
-
-  console.log(
-    `Processing ${peer.iceQueue.length} queued ICE candidates for ${peerId}`
-  );
 
   while (peer.iceQueue.length > 0) {
     const candidate = peer.iceQueue.shift();
@@ -312,22 +250,17 @@ function shouldCreateOffer(peerId) {
 // Establish connection with a peer
 async function connectToPeer(peerId) {
   if (peers.has(peerId)) {
-    console.log("Already connecting/connected to", peerId);
     return; // Already connected
   }
 
   // Check if we should create the offer or wait for the other peer
   if (!shouldCreateOffer(peerId)) {
-    console.log(
-      `Waiting for ${peerId} to initiate connection (their ID is smaller)`
-    );
     // Just create the peer connection structure, but wait for offer
     const pc = createPeerConnection(peerId);
     peers.set(peerId, { pc, stream: null, iceQueue: [] });
     return;
   }
 
-  console.log("Connecting to peer:", peerId, "(we will create offer)");
   const pc = createPeerConnection(peerId);
 
   try {
@@ -335,21 +268,18 @@ async function connectToPeer(peerId) {
     peers.set(peerId, { pc, stream: null, iceQueue: [] });
 
     // Create offer
-    console.log("Creating offer for", peerId);
     const offer = await pc.createOffer({
       offerToReceiveAudio: true,
       offerToReceiveVideo: false,
     });
 
     await pc.setLocalDescription(offer);
-    console.log("Local description set, sending offer to", peerId);
 
     socket.emit("offer", {
       target: peerId,
       offer: offer,
     });
   } catch (error) {
-    console.error("Error creating offer for", peerId, ":", error);
     // Clean up on error
     if (peers.has(peerId)) {
       removePeer(peerId);
@@ -359,7 +289,12 @@ async function connectToPeer(peerId) {
 
 // Handle offer from another peer
 async function handleOffer(data) {
-  const { offer, sender } = data;
+  const { offer, sender, senderName } = data;
+  
+  // Store peer name if provided
+  if (senderName) {
+    peerNames.set(sender, senderName);
+  }
 
   if (peers.has(sender)) {
     const peer = peers.get(sender);
@@ -381,8 +316,6 @@ async function handleOffer(data) {
     }
   }
 
-  console.log("Received offer from:", sender);
-
   // Create peer connection if it doesn't exist
   let pc;
   if (peers.has(sender)) {
@@ -393,17 +326,14 @@ async function handleOffer(data) {
   }
 
   try {
-    console.log("Setting remote description for", sender);
     await pc.setRemoteDescription(new RTCSessionDescription(offer));
 
     // Process any queued ICE candidates
     await processIceQueue(sender);
 
-    console.log("Creating answer for", sender);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
 
-    console.log("Sending answer to", sender);
     socket.emit("answer", {
       target: sender,
       answer: answer,
@@ -425,12 +355,10 @@ async function handleAnswer(data) {
   }
 
   try {
-    console.log("Setting remote description (answer) for", sender);
     await peer.pc.setRemoteDescription(new RTCSessionDescription(answer));
 
     // Process any queued ICE candidates after setting remote description
     await processIceQueue(sender);
-    console.log("Answer processed successfully for", sender);
   } catch (error) {
     console.error("Error handling answer:", error);
     // Don't remove peer immediately, let connection state handle it
@@ -443,17 +371,12 @@ async function handleIceCandidate(data) {
   const peer = peers.get(sender);
 
   if (!peer || !peer.pc) {
-    console.log("ICE candidate received but peer not found:", sender);
     return;
   }
 
   // Check if remote description is set
   if (peer.pc.remoteDescription === null) {
     // Queue the candidate for later processing
-    console.log(
-      "Queuing ICE candidate (remote description not set yet):",
-      sender
-    );
     if (!peer.iceQueue) {
       peer.iceQueue = [];
     }
@@ -467,13 +390,10 @@ async function handleIceCandidate(data) {
   } catch (error) {
     // If it still fails, try to queue it
     if (error.name === "InvalidStateError") {
-      console.log("Queueing ICE candidate due to InvalidStateError:", sender);
       if (!peer.iceQueue) {
         peer.iceQueue = [];
       }
       peer.iceQueue.push(candidate);
-    } else {
-      console.error("Error adding ICE candidate:", error);
     }
   }
 }
@@ -494,6 +414,7 @@ function removePeer(peerId) {
     const peer = peers.get(peerId);
     peer.pc.close();
     peers.delete(peerId);
+    peerNames.delete(peerId);
     updateParticipantsList();
   }
 }
@@ -504,7 +425,7 @@ function updateParticipantsList() {
     participantsContainer.querySelector(".participants-list");
   const totalParticipants = peers.size + 1; // +1 for self
 
-  participantCount.textContent = `Participants: ${totalParticipants}/10`;
+  participantCount.textContent = `Participants: ${totalParticipants}`;
 
   // Clear existing list
   participantsList.innerHTML = "";
@@ -548,8 +469,9 @@ function updateParticipantsList() {
       peer.stream &&
       peer.stream.getAudioTracks().length > 0;
 
+    const peerName = peerNames.get(peerId) || `User ${peerId.substring(0, 8)}`;
     card.innerHTML = `
-            <div class="participant-name">Peer ${peerId.substring(0, 8)}</div>
+            <div class="participant-name">${peerName}</div>
             <div class="participant-status ${statusClass}">${statusText}</div>
             ${hasAudio ? '<div class="audio-indicator active"></div>' : ""}
         `;
@@ -632,9 +554,6 @@ function copyRoomLink() {
       // Ignore extension-related errors (harmless)
       if (err.message && err.message.includes("runtime.lastError")) {
         // This is a browser extension error, not our problem
-        console.log(
-          "Clipboard operation may have been intercepted by extension (harmless)"
-        );
         // Still show success since the copy likely worked
         const originalText = copyLinkBtn.textContent;
         copyLinkBtn.textContent = "✅ Copied!";
@@ -642,7 +561,6 @@ function copyRoomLink() {
           copyLinkBtn.textContent = originalText;
         }, 2000);
       } else {
-        console.error("Failed to copy link:", err);
         showError("Failed to copy link. Please copy manually: " + url);
       }
     });
@@ -671,10 +589,8 @@ function hideError() {
 
 // Socket event handlers
 socket.on("room-joined", (data) => {
-  console.log("Room joined:", data);
   currentRoom = data.roomName;
   mySocketId = data.yourId; // Store our socket ID from server
-  console.log("My socket ID (from server):", mySocketId);
   roomNameDisplay.textContent = `Room: ${data.roomName}`;
 
   // Switch to room screen
@@ -682,8 +598,9 @@ socket.on("room-joined", (data) => {
   roomScreen.classList.add("active");
   hideError();
 
-  // Connect to existing participants
+  // Connect to existing participants and store their names
   data.participants.forEach((participant) => {
+    peerNames.set(participant.id, participant.name);
     connectToPeer(participant.id);
   });
 
@@ -697,13 +614,12 @@ socket.on("room-full", (data) => {
 });
 
 socket.on("user-joined", (data) => {
-  console.log("User joined:", data);
+  peerNames.set(data.id, data.name);
   connectToPeer(data.id);
   updateParticipantsList();
 });
 
 socket.on("user-left", (peerId) => {
-  console.log("Server notified: User left:", peerId);
   // Only remove if we have this peer, and verify the connection is actually dead
   if (peers.has(peerId)) {
     const peer = peers.get(peerId);
@@ -713,17 +629,9 @@ socket.on("user-left", (peerId) => {
       (peer.pc.connectionState === "closed" ||
         peer.pc.connectionState === "failed")
     ) {
-      console.log(
-        `Removing peer ${peerId} - connection is ${peer.pc.connectionState}`
-      );
       removePeer(peerId);
     } else {
       // Connection might still be active, wait a bit or check again
-      console.log(
-        `Peer ${peerId} reported as left but connection state is:`,
-        peer.pc ? peer.pc.connectionState : "no connection"
-      );
-      // Give it a moment in case it's a false positive
       setTimeout(() => {
         if (peers.has(peerId)) {
           const checkPeer = peers.get(peerId);
@@ -732,7 +640,6 @@ socket.on("user-left", (peerId) => {
             checkPeer.pc.connectionState === "closed" ||
             checkPeer.pc.connectionState === "failed"
           ) {
-            console.log(`Removing peer ${peerId} after timeout`);
             removePeer(peerId);
             updateParticipantsList();
           }
@@ -748,13 +655,10 @@ socket.on("answer", handleAnswer);
 socket.on("ice-candidate", handleIceCandidate);
 
 socket.on("connect", () => {
-  console.log("Connected to server");
   mySocketId = socket.id;
-  console.log("My socket ID:", mySocketId);
 });
 
 socket.on("disconnect", () => {
-  console.log("Disconnected from server");
   showError("Connection lost. Please refresh the page.");
 });
 
@@ -782,7 +686,6 @@ leaveRoomBtn.addEventListener("click", leaveRoom);
 copyLinkBtn.addEventListener("click", copyRoomLink);
 muteBtn.addEventListener("click", toggleMute);
 unmuteBtn.addEventListener("click", toggleMute);
-testAudioBtn.addEventListener("click", testAudioPlayback);
 
 // Suppress harmless browser extension errors
 window.addEventListener("error", (event) => {
@@ -805,12 +708,11 @@ document.addEventListener(
   () => {
     if (!audioEnabled) {
       audioEnabled = true;
-      console.log("User interaction detected - enabling audio playback");
       // Try to play all paused audio elements
-      audioElements.forEach((audioElement, peerId) => {
+      audioElements.forEach((audioElement) => {
         if (audioElement && audioElement.paused) {
-          audioElement.play().catch((err) => {
-            console.log("Play attempt failed for", peerId, ":", err.message);
+          audioElement.play().catch(() => {
+            // Silently handle autoplay errors
           });
         }
       });
